@@ -26,13 +26,14 @@ namespace Robot
         public static event ReceiveMassage ReceiveEvent;
         public static event ReceiveFunctionMsg ReceiveFunctionEvent;
 
-        public static bool SendTrackingData = false;
+        public static volatile bool SendTrackingData = false;
         private static object _sendObject = new object();
         private Queue<NetPacket> _receivePackages = new Queue<NetPacket>();
-        private static Queue<SendData> _sendDatas = new Queue<SendData>();
+        private static readonly ConcurrentQueue<SendData> _sendDatas = new ConcurrentQueue<SendData>();
+        private static readonly AutoResetEvent SendReady = new AutoResetEvent(false);
 
         private Socket _socket;
-        private SocketState _state = SocketState.NONE;
+        private volatile SocketState _state = SocketState.NONE;
 
         private bool _connectInited = false;
         private static string _address = "127.0.0.1"; // PC IP Address
@@ -245,11 +246,13 @@ namespace Robot
         public static void Send(byte cmd, string msg)
         {
             _sendDatas.Enqueue(new SendData(cmd, Encoding.UTF8.GetBytes(msg)));
+            SendReady.Set();
         }
 
         public static void SendCustomData(byte[] msg)
         {
             _sendDatas.Enqueue(new SendData(NetCMD.PACKET_CMD_CUSTOM_TO_PC, msg));
+            SendReady.Set();
         }
 
 
@@ -261,6 +264,7 @@ namespace Robot
                 {
                     _trackingData.Get(ref _trackingJsonData);
                     _sendTrackingMsg.Enqueue(_trackingJsonData.ToJson());
+                    SendReady.Set();
                 }
             }
 
@@ -360,6 +364,15 @@ namespace Robot
                     continue;
                 }
 
+                // Never wait while holding the socket lock. Enqueues signal even
+                // if they race the empty check. Drain queued frames before waiting.
+                if (_sendDatas.IsEmpty &&
+                    (!_connectInited || !SendTrackingData || _sendTrackingMsg.IsEmpty))
+                {
+                    SendReady.WaitOne(100);
+                    continue;
+                }
+
                 try
                 {
                     lock (_sendObject)
@@ -368,10 +381,8 @@ namespace Robot
                         if (_socket != null && _socket.Connected)
                         {
                             //Sending general messages
-                            while (_sendDatas.Count > 0)
+                            while (_sendDatas.TryDequeue(out var sendData))
                             {
-                                SendData sendData = _sendDatas.Dequeue();
-
                                 byte[] data = PackageHandle.Pack(sendData.Cmd, sendData.Content);
 
                                 int totalBytes = data.Length;
@@ -438,10 +449,6 @@ namespace Robot
                                     }
                                 }
                             }
-                            else
-                            {
-                                Thread.Sleep(14);
-                            }
                         }
                         else
                         {
@@ -466,6 +473,7 @@ namespace Robot
             }
 
             _state = SocketState.DESTROY;
+            SendReady.Set();
         }
 
         public void Close()
