@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.IO;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -34,31 +33,44 @@ public sealed class GenericVideoView : MonoBehaviour
     private Coroutine transition;
     private Settings requested;
     private bool paused;
+    private string cameraId = "head_rgb", cameraLabel = "头部", layoutProfile = "single";
+    private int requestedFps = 30;
+    private string PreferencePrefix => "GenericVideo." + cameraId + "." + layoutProfile + ".";
     public bool Requested => requested != null && requested.enabled;
     public event Action<bool> RequestedChanged;
 
-    private void Awake()
+    public void Configure(string id, string label, int fps)
     {
-        windowScale = Mathf.Clamp(PlayerPrefs.GetFloat("GenericVideo.WindowScale", 1.5f), .75f, 2f);
-        windowOffset = new Vector2(PlayerPrefs.GetFloat("GenericVideo.WindowX", 0), PlayerPrefs.GetFloat("GenericVideo.WindowY", 0));
-        SetWindowLayout(windowOffset, windowScale);
+        if (Requested) throw new InvalidOperationException("Stop a camera before configuring its identity");
+        cameraId = id;
+        cameraLabel = label;
+        requestedFps = fps;
+    }
+
+    public void SetLayoutProfile(string profile, Vector2 offset, float scale)
+    {
+        if (layoutProfile == profile && panel != null) return;
+        layoutProfile = profile;
+        SetWindowLayout(new Vector2(PlayerPrefs.GetFloat(PreferencePrefix + "WindowX", offset.x),
+            PlayerPrefs.GetFloat(PreferencePrefix + "WindowY", offset.y)),
+            PlayerPrefs.GetFloat(PreferencePrefix + "WindowScale", scale));
     }
 
     public void SetWindowLayout(Vector2 offset, float scale)
     {
-        windowScale = Mathf.Clamp(scale, .75f, 2f);
+        windowScale = Mathf.Clamp(scale, .35f, 2f);
         // Bound movement so the controls remain within a comfortable field of view.
-        windowOffset = new Vector2(Mathf.Clamp(offset.x, -.5f, .5f), Mathf.Clamp(offset.y, -.35f, .35f));
+        windowOffset = new Vector2(Mathf.Clamp(offset.x, -.8f, .8f), Mathf.Clamp(offset.y, -.65f, .5f));
         if (panel != null) panel.transform.localScale = Vector3.one * (.001f * windowScale);
     }
 
     public void SaveWindowLayout()
     {
-        PlayerPrefs.SetFloat("GenericVideo.WindowScale", windowScale);
-        PlayerPrefs.SetFloat("GenericVideo.WindowX", windowOffset.x);
-        PlayerPrefs.SetFloat("GenericVideo.WindowY", windowOffset.y);
+        PlayerPrefs.SetFloat(PreferencePrefix + "WindowScale", windowScale);
+        PlayerPrefs.SetFloat(PreferencePrefix + "WindowX", windowOffset.x);
+        PlayerPrefs.SetFloat(PreferencePrefix + "WindowY", windowOffset.y);
         PlayerPrefs.Save();
-        Debug.Log($"GENERIC_VIDEO_WINDOW scale={windowScale:F2} x={windowOffset.x:F3} y={windowOffset.y:F3}");
+        Debug.Log($"GENERIC_VIDEO_WINDOW camera={cameraId} profile={layoutProfile} scale={windowScale:F2} x={windowOffset.x:F3} y={windowOffset.y:F3}");
     }
 
     public bool TryGetPointerPosition(PointerEventData data, out Vector2 position)
@@ -89,23 +101,6 @@ public sealed class GenericVideoView : MonoBehaviour
         hit = mouseRay.GetPoint(mouseDistance) - head.position;
         position = new Vector2(Vector3.Dot(hit, head.right), Vector3.Dot(hit, head.up));
         return true;
-    }
-
-    // Endpoint configuration is read only on an explicit Open video action.
-    // Old automation files may contain enabled:true; it never starts playback.
-    public bool TryGetConfiguredEndpoint(out string host, out int port)
-    {
-        host = null; port = 13579;
-        try
-        {
-            string path = Path.Combine(Application.persistentDataPath, "generic_video.json");
-            if (!File.Exists(path) || new FileInfo(path).Length > 4096) return false;
-            Settings settings = JsonUtility.FromJson<Settings>(File.ReadAllText(path));
-            if (settings == null || string.IsNullOrWhiteSpace(settings.host) || settings.port < 1 || settings.port > 65535) return false;
-            host = settings.host.Trim(); port = settings.port;
-            return true;
-        }
-        catch (Exception) { return false; }
     }
 
     public void Connect(string host, int port = 13579)
@@ -147,11 +142,11 @@ public sealed class GenericVideoView : MonoBehaviour
         {
             EnsurePanel();
             panel.SetActive(true);
-            status.text = "正在连接视频";
+            status.text = $"正在连接视频 {requested.host}:{requested.port}";
 #if UNITY_ANDROID && !UNITY_EDITOR
             receiver = new AndroidJavaObject("com.xrobotoolkit.video.GenericVideoReceiver");
             formatGeneration = 0;
-            receiver.Call("start", requested.host, requested.port);
+            receiver.Call("startCamera", requested.host, requested.port, cameraId, requestedFps);
 #endif
         }
         else if (panel != null) panel.SetActive(false);
@@ -161,7 +156,7 @@ public sealed class GenericVideoView : MonoBehaviour
     private void EnsurePanel()
     {
         if (panel != null) return;
-        panel = new GameObject("Generic Video", typeof(RectTransform), typeof(Canvas));
+        panel = new GameObject("Generic Video " + cameraId, typeof(RectTransform), typeof(Canvas));
         Canvas canvas = panel.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.sortingOrder = 1000;
@@ -197,7 +192,7 @@ public sealed class GenericVideoView : MonoBehaviour
         status.raycastTarget = false;
         status.rectTransform.sizeDelta = new Vector2(1100, 90);
         status.rectTransform.anchoredPosition = new Vector2(0, -375);
-        titleBarRect = CreateHandle("Move video", "相机画面", false);
+        titleBarRect = CreateHandle("Move video", cameraLabel, false);
         resizeHandleRect = CreateHandle("Resize video", "", true);
         var close = new GameObject("Close video", typeof(RectTransform), typeof(Image), typeof(Button));
         close.transform.SetParent(panel.transform, false);
@@ -343,7 +338,7 @@ public sealed class GenericVideoView : MonoBehaviour
             string state = receiver == null ? "off" : receiver.Call<string>("getState");
             long displayed = receiver == null ? 0 : receiver.Call<long>("getDisplayedFrames");
             if (receiver != null) receiver.Call("reportUnity", updates / elapsed, maxFrameMs);
-            Debug.Log($"GENERIC_VIDEO state={state} displayed={displayed} unity_hz={updates / elapsed:F1} max_frame_ms={maxFrameMs:F2}");
+            Debug.Log($"GENERIC_VIDEO camera={cameraId} state={state} displayed={displayed} unity_hz={updates / elapsed:F1} max_frame_ms={maxFrameMs:F2}");
             updates = 0; maxFrameMs = 0; rateStart = now;
         }
         if (paused || receiver == null || transition != null) return;
@@ -383,9 +378,10 @@ public sealed class GenericVideoView : MonoBehaviour
             string state = receiver.Call<string>("getState");
             bool fresh = state == "playing" && age >= 0 && age < 500;
             image.enabled = fresh;
-            status.text = fresh ? "拖动标题栏移动　拖动右下角缩放"
-                : state == "connecting" ? "正在连接视频"
-                : state == "configuring" ? "正在准备画面" : "暂无画面，正在等待恢复";
+            string endpoint = $"{requested.host}:{requested.port}";
+            status.text = fresh ? $"{endpoint}  拖动标题栏移动、右下角缩放"
+                : state == "connecting" ? $"正在连接 {endpoint}"
+                : state == "configuring" ? $"{endpoint} 正在准备画面" : $"{endpoint} 暂无画面，正在等待恢复";
             status.color = fresh ? new Color(.60f, .68f, .76f, 1) : new Color(1, .76f, .42f, 1);
         }
     }

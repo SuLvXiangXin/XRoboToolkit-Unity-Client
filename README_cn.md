@@ -1,5 +1,8 @@
 # XRoboToolkit-Unity-Client 项目说明
 
+[独立 JPEG 相机预览](Docs/generic-video_zh.md)：原样接收相机 JPEG 帧，PICO 端裁剪，
+独立视频连接，以及构建安装说明。
+
 ## 项目概述
 `XRoboToolkit-Unity-Client` 是一个基于PICO设备用Unity引擎开发的服务于机器人训练与遥控的软件。本软件与PC端软件协助完成机器人的训练与遥控。
 ## 功能特性

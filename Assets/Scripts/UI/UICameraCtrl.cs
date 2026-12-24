@@ -38,7 +38,7 @@ public partial class UICameraCtrl : MonoBehaviour
 
     public TcpManager tcpManager;
     private string logTag => "UICameraCtrl";
-    private GenericVideoView genericVideo;
+    private GenericVideoManager genericVideo;
     private Text videoButtonLabel;
     private string originalVideoButtonLabel;
     private Font originalVideoButtonFont;
@@ -90,7 +90,7 @@ public partial class UICameraCtrl : MonoBehaviour
     private void Awake()
     {
         // Keep playback alive when the operator hides the menu hierarchy.
-        genericVideo = new GameObject("Generic Video Viewer").AddComponent<GenericVideoView>();
+        genericVideo = new GameObject("Generic Video Viewer").AddComponent<GenericVideoManager>();
         genericVideo.RequestedChanged += enabled => {
             listenBtn.SetOn(enabled);
             int index = cameraDropdown.options.FindIndex(option => option.text == "GENERIC");
@@ -752,23 +752,19 @@ public partial class UICameraCtrl : MonoBehaviour
         if (on && cameraDropdown.options != null && cameraDropdown.options.Count > 0 &&
             cameraDropdown.options[cameraDropdown.value].text == "GENERIC")
         {
-            // Share only the selected host, never the tracking socket or lifecycle.
+            // GENERIC video always follows the active XR connection's host.
+            // It uses an independent TCP port, not the tracking socket.
             var pcService = FindObjectOfType<TcpHandler>(true);
-            if (genericVideo.TryGetConfiguredEndpoint(out string configuredHost, out int configuredPort))
+            if (pcService == null || pcService.State != SocketState.WORKING ||
+                string.IsNullOrWhiteSpace(TcpHandler.GetTargetIP))
             {
-                genericVideo.Connect(configuredHost, configuredPort);
+                LogWindow.Warn("Connect PC Service before opening GENERIC video.");
+                listenBtn.SetOn(false);
+                return;
             }
-            else if (pcService != null && pcService.State == SocketState.WORKING)
-            {
-                string host = TcpHandler.GetTargetIP;
-                genericVideo.Connect(host);
-                RemoteVisionAddressStore.TrySave("GENERIC", host, out _);
-                LogWindow.Info($"Connecting video to PC Service host {host} on its independent video port.");
-            }
-            else
-            {
-                CameraSendInputDialog.Show(ip => genericVideo.Connect(ip), "GENERIC", () => listenBtn.SetOn(false));
-            }
+            string host = TcpHandler.GetTargetIP.Trim();
+            LogWindow.Info($"Connecting GENERIC video to XR host {host}:13579.");
+            genericVideo.Connect(host, 13579);
             listenBtn.SetOn(true);
             return;
         }

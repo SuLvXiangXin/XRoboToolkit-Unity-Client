@@ -77,3 +77,6 @@ crashlytics-build.properties
 .idea/
 .vscode/
 .vsconfig
+
+# Local build logs and headset validation captures
+/out/

@@ -17,6 +17,8 @@ public static class GenericVideoBuilder
             Path.Combine(root, "Builds", "XRoboToolkit-GenericVideo.apk");
         string oldId = PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android);
         string oldName = PlayerSettings.productName;
+        string oldVersion = PlayerSettings.bundleVersion;
+        int oldVersionCode = PlayerSettings.Android.bundleVersionCode;
         bool oldKeystore = PlayerSettings.Android.useCustomKeystore;
         var oldArchitectures = PlayerSettings.Android.targetArchitectures;
         var oldTargetSdk = PlayerSettings.Android.targetSdkVersion;
@@ -27,6 +29,8 @@ public static class GenericVideoBuilder
             // Side-by-side installation preserves the deployed APK and its settings.
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.xrobotoolkit.client.genericvideo");
             PlayerSettings.productName = "XRoboToolkit Video";
+            PlayerSettings.bundleVersion = "1.3.1-multicamera";
+            PlayerSettings.Android.bundleVersionCode = 4;
             PlayerSettings.Android.useCustomKeystore = false;
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)31;
@@ -45,6 +49,8 @@ public static class GenericVideoBuilder
         {
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, oldId);
             PlayerSettings.productName = oldName;
+            PlayerSettings.bundleVersion = oldVersion;
+            PlayerSettings.Android.bundleVersionCode = oldVersionCode;
             PlayerSettings.Android.useCustomKeystore = oldKeystore;
             PlayerSettings.Android.targetArchitectures = oldArchitectures;
             PlayerSettings.Android.targetSdkVersion = oldTargetSdk;

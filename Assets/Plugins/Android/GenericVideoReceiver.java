@@ -1,9 +1,9 @@
 package com.xrobotoolkit.video;
 
-import android.media.MediaCodec;
-import android.media.MediaCodecInfo;
-import android.media.MediaCodecList;
-import android.media.MediaFormat;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.os.Process;
 import android.view.Surface;
 import com.picoxr.fbolibrary.FBOPlugin;
@@ -13,12 +13,12 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.nio.ByteBuffer;
 
-/** Video v1 has its own connection and workers. Never calls the pose SDK. */
+/** JPEG v2: independent network/decode workers, one pending frame, no pose SDK calls. */
 public final class GenericVideoReceiver {
     private static final int MAX_PACKET = 16 * 1024 * 1024;
     private final Object surfaceLock = new Object();
+    private final Object frameLock = new Object();
     private volatile boolean running;
     private volatile boolean stopped = true;
     private volatile Socket socket;
@@ -34,9 +34,24 @@ public final class GenericVideoReceiver {
     private FBOPlugin plugin; // Only touched on Unity's graphics-owning thread.
     private final java.util.concurrent.atomic.AtomicBoolean frameReady = new java.util.concurrent.atomic.AtomicBoolean();
     private Thread worker;
+    private byte[] pendingFrame;
+    private long pendingReceivedNs;
+    private volatile long decodedReceivedNs;
+    private volatile long droppedFrames;
+    private boolean surfaceFramePending;
+    private String cameraId = "head_rgb";
+    private int requestedFps = 30;
 
     public void start(String host, int port) {
+        startCamera(host, port, "head_rgb", 30);
+    }
+
+    public void startCamera(String host, int port, String selectedCamera, int fps) {
         if (!stopped) throw new IllegalStateException("previous video receiver is still stopping");
+        if (!(selectedCamera.equals("head_rgb") || selectedCamera.equals("left_wrist_rgb") || selectedCamera.equals("right_wrist_rgb")) || fps < 1 || fps > 60)
+            throw new IllegalArgumentException("invalid camera or frame rate");
+        cameraId = selectedCamera;
+        requestedFps = fps;
         running = true;
         stopped = false;
         worker = new Thread(() -> run(host, port), "generic-video-network");
@@ -48,7 +63,7 @@ public final class GenericVideoReceiver {
         Socket current = socket;
         if (current != null) try { current.close(); } catch (IOException ignored) {}
         synchronized (surfaceLock) { surfaceLock.notifyAll(); }
-        // Socket close + condition notification wake I/O without interrupting codec cleanup.
+        synchronized (frameLock) { frameLock.notifyAll(); }
     }
 
     public boolean isStopped() { return stopped; }
@@ -61,7 +76,7 @@ public final class GenericVideoReceiver {
         return lastDisplayNs == 0 ? -1 : (System.nanoTime() - lastDisplayNs) / 1000000;
     }
 
-    /** Called only by Unity, after the network worker has released the old codec. */
+    /** Called only by Unity, after the previous decode worker has stopped. */
     public void prepareTexture(int textureId, int width, int height, int generation) {
         synchronized (surfaceLock) {
             if (!running || generation != formatGeneration) return;
@@ -71,6 +86,7 @@ public final class GenericVideoReceiver {
             plugin.BuildTexture(textureId, width, height);
             surface = plugin.getSurface();
             surfaceGeneration = generation;
+            synchronized (frameLock) { surfaceFramePending = false; }
             frameReady.set(false);
             // The legacy plugin drains a callback counter in an unbounded GL loop.
             // Coalesce callbacks ourselves so Unity performs at most one blit per poll.
@@ -86,13 +102,14 @@ public final class GenericVideoReceiver {
             plugin.onFrameAvailable(plugin.getSurfaceTexture());
             plugin.updateTexture();
             displayedFrames++;
-            lastDisplayNs = System.nanoTime();
+            lastDisplayNs = decodedReceivedNs;
+            synchronized (frameLock) { surfaceFramePending = false; frameLock.notifyAll(); }
             return true;
         }
         return false;
     }
 
-    /** Caller ensures stopped, or a format request with no codec using this surface. */
+    /** Caller ensures stopped, or a new format with no decoder using this surface. */
     public void releaseTexture() {
         if (plugin != null) { plugin.release(); plugin = null; }
         frameReady.set(false);
@@ -111,7 +128,7 @@ public final class GenericVideoReceiver {
                     socket = connection;
                     connection.connect(new InetSocketAddress(host, port), 1500);
                     connection.setTcpNoDelay(true);
-                    connection.setSoTimeout(6000); // Initial source discovery / encoder startup.
+                    connection.setSoTimeout(6000); // Initial source discovery.
                     stream(connection);
                 } catch (Exception exception) {
                     if (running) { error = exception.toString(); state = "reconnecting"; }
@@ -124,100 +141,122 @@ public final class GenericVideoReceiver {
         } finally { state = "stopped"; stopped = true; }
     }
 
-    private static MediaCodec createHardwareDecoder(int width, int height, int fps) throws Exception {
-        for (MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-            if (info.isEncoder() || info.isSoftwareOnly()) continue;
-            for (String type : info.getSupportedTypes()) {
-                if (!type.equalsIgnoreCase("video/avc")) continue;
-                MediaCodecInfo.VideoCapabilities caps = info.getCapabilitiesForType(type).getVideoCapabilities();
-                if (caps.areSizeAndRateSupported(width, height, fps)) return MediaCodec.createByCodecName(info.getName());
-            }
-        }
-        throw new IOException("No hardware H.264 decoder for " + width + "x" + height + "@" + fps);
-    }
-
     private void stream(Socket connection) throws Exception {
         DataInputStream input = new DataInputStream(connection.getInputStream());
         DataOutputStream output = new DataOutputStream(connection.getOutputStream());
-        sendStatus(output, new JSONObject().put("protocol", 1));
+        sendStatus(output, new JSONObject().put("protocol", 2).put("codec", "jpeg")
+            .put("camera_id", cameraId).put("fps", requestedFps));
         JSONObject config = new JSONObject(new String(readPacket(input, 1), "UTF-8"));
-        if (config.getInt("protocol") != 1 || !config.getString("codec").equals("h264") ||
-            !config.getString("layout").equals("mono")) throw new IOException("Unsupported video format");
+        if (!config.optString("camera_id", "head_rgb").equals(cameraId))
+            throw new IOException("Sender does not support requested camera " + cameraId);
+        String layout = config.getString("layout"), view = config.optString("view", "full");
+        if (config.getInt("protocol") != 2 || !config.getString("codec").equals("jpeg") ||
+            !(layout.equals("mono") || layout.equals("side_by_side")) ||
+            !(view.equals("full") || view.equals("left_half") || view.equals("right_half")) ||
+            (layout.equals("mono") && !view.equals("full"))) throw new IOException("Unsupported JPEG format");
         String session = config.getString("session");
         int width = config.getInt("width"), height = config.getInt("height"), fps = config.getInt("fps");
         if (width < 16 || height < 16 || width > 4096 || height > 4096 ||
-            (width & 1) != 0 || (height & 1) != 0 || fps < 1 || fps > 60) throw new IOException("Invalid dimensions/rate");
-        MediaCodec codec;
-        try { codec = createHardwareDecoder(width, height, fps); }
-        catch (Exception e) {
-            sendStatus(output, new JSONObject().put("session", session).put("ready", false).put("error", e.toString()));
-            throw e;
-        }
-        java.util.concurrent.atomic.AtomicBoolean draining = new java.util.concurrent.atomic.AtomicBoolean(true);
+            fps < 1 || fps > 60) throw new IOException("Invalid dimensions/rate");
+        // Crop only on PICO. Unity receives the displayed size; wire dimensions stay unchanged.
+        boolean half = layout.equals("side_by_side") && !view.equals("full");
+        int displayWidth = half ? width / 2 : width;
+        if (displayWidth < 16 || (half && (width & 1) != 0)) throw new IOException("Invalid stereo crop width");
+        int left = half && view.equals("right_half") ? width / 2 : 0;
+        final Rect sourceRect = new Rect(left, 0, left + displayWidth, height);
+        final Rect displayRect = new Rect(0, 0, displayWidth, height);
+        java.util.concurrent.atomic.AtomicBoolean decoding = new java.util.concurrent.atomic.AtomicBoolean(true);
         java.util.concurrent.atomic.AtomicReference<String> decodeError = new java.util.concurrent.atomic.AtomicReference<>();
-        Thread drain = null;
+        Thread decoder = null;
         try {
             state = "configuring";
-            receivedFrames = decodedFrames = displayedFrames = lastDisplayNs = 0;
+            receivedFrames = decodedFrames = displayedFrames = lastDisplayNs = droppedFrames = 0;
+            synchronized (frameLock) { pendingFrame = null; }
             synchronized (surfaceLock) {
-                pendingFormat = config.toString();
+                pendingFormat = new JSONObject(config.toString()).put("width", displayWidth)
+                    .put("layout", "mono").put("view", "full").toString();
                 int generation = ++formatGeneration;
                 long deadline = System.nanoTime() + 2500000000L;
                 while (running && surfaceGeneration != generation && System.nanoTime() < deadline) surfaceLock.wait(50);
                 if (!running || surfaceGeneration != generation || surface == null) throw new IOException("Unity surface not ready");
-                MediaFormat format = MediaFormat.createVideoFormat("video/avc", width, height);
-                format.setInteger(MediaFormat.KEY_PRIORITY, 1);
-                format.setInteger("low-latency", 1);
-                codec.configure(format, surface, null, 0);
             }
-            codec.start();
-            drain = new Thread(() -> {
+            final Surface targetSurface = surface;
+            decoder = new Thread(() -> {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
-                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                Bitmap bitmap = null;
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inMutable = true;
+                options.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 try {
-                    while (draining.get()) {
-                        int index = codec.dequeueOutputBuffer(info, 10000);
-                        if (index >= 0) { codec.releaseOutputBuffer(index, true); decodedFrames++; }
+                    while (running && decoding.get()) {
+                        byte[] jpeg;
+                        long receivedNs;
+                        synchronized (frameLock) {
+                            while (running && decoding.get() && (pendingFrame == null || surfaceFramePending))
+                                frameLock.wait(100);
+                            if (!running || !decoding.get()) break;
+                            jpeg = pendingFrame; receivedNs = pendingReceivedNs; pendingFrame = null;
+                        }
+                        if (System.nanoTime() - receivedNs > 500000000L) { droppedFrames++; continue; }
+                        // Check dimensions before allocating pixels for untrusted network input.
+                        options.inJustDecodeBounds = true;
+                        options.inBitmap = null;
+                        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
+                        if (options.outWidth != width || options.outHeight != height)
+                            throw new IOException("JPEG dimensions differ from negotiated format");
+                        options.inJustDecodeBounds = false;
+                        options.inBitmap = bitmap;
+                        bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
+                        if (bitmap == null) throw new IOException("Invalid JPEG frame");
+                        decodedFrames++;
+                        if (!running || !decoding.get()) break;
+                        if (System.nanoTime() - receivedNs > 500000000L) { droppedFrames++; continue; }
+                        synchronized (frameLock) { surfaceFramePending = true; }
+                        Canvas canvas = targetSurface.lockCanvas(null);
+                        try { canvas.drawBitmap(bitmap, sourceRect, displayRect, null); }
+                        finally {
+                            decodedReceivedNs = receivedNs;
+                            targetSurface.unlockCanvasAndPost(canvas);
+                        }
                     }
-                } catch (RuntimeException e) { decodeError.set(e.toString()); }
-            }, "generic-video-decode");
-            drain.start();
+                } catch (Exception e) {
+                    decodeError.set(e.toString());
+                    try { connection.close(); } catch (IOException ignored) {}
+                } finally { if (bitmap != null) bitmap.recycle(); }
+            }, "generic-jpeg-decode");
+            decoder.start();
             sendStatus(output, new JSONObject().put("session", session).put("ready", true));
             state = "playing"; error = "";
             long nextStatus = 0;
             while (running) {
-                byte[] unit = readPacket(input, 2);
+                byte[] jpeg = readPacket(input, 2);
                 if (receivedFrames == 0) connection.setSoTimeout(1500);
                 if (decodeError.get() != null) throw new IOException(decodeError.get());
-                long deadline = System.nanoTime() + 120000000L;
-                int index = -1;
-                while (running && index < 0 && System.nanoTime() < deadline) index = codec.dequeueInputBuffer(10000);
-                // Dropping a reference frame would corrupt subsequent frames. Reconnect for a new IDR.
-                if (index < 0) throw new IOException("Decoder backpressure; requesting new session");
-                ByteBuffer target = codec.getInputBuffer(index);
-                if (target == null || target.capacity() < unit.length) throw new IOException("H.264 AU too large");
-                target.clear(); target.put(unit);
-                codec.queueInputBuffer(index, 0, unit.length, System.nanoTime() / 1000, 0);
+                if (jpeg.length < 4 || jpeg[0] != (byte)0xff || jpeg[1] != (byte)0xd8)
+                    throw new IOException("Expected a complete JPEG frame");
+                synchronized (frameLock) {
+                    if (pendingFrame != null) droppedFrames++;
+                    pendingFrame = jpeg;
+                    pendingReceivedNs = System.nanoTime();
+                    frameLock.notifyAll();
+                }
                 receivedFrames++;
                 long now = System.nanoTime();
                 if (now >= nextStatus) {
                     sendStatus(output, new JSONObject().put("session", session).put("received", receivedFrames)
                         .put("decoded", decodedFrames).put("displayed", displayedFrames)
+                        .put("dropped", droppedFrames)
                         .put("display_age_ms", getDisplayAgeMs()).put("unity_hz", unityHz)
                         .put("unity_max_frame_ms", mainThreadMaxMs));
                     nextStatus = now + 1000000000L;
                 }
             }
         } finally {
-            draining.set(false);
-            try {
-                if (drain != null) drain.join(500);
-            } catch (InterruptedException ignored) {
-                // Stop interrupts network waits; codec ownership still must be released.
-            } finally {
-                try { codec.stop(); } catch (Exception ignored) {}
-                codec.release();
-            }
+            decoding.set(false);
+            synchronized (frameLock) { pendingFrame = null; frameLock.notifyAll(); }
+            // Background worker waits; Unity never blocks on decode/network teardown.
+            if (decoder != null) decoder.join();
+            if (decodeError.get() != null) error = decodeError.get();
         }
     }
 
