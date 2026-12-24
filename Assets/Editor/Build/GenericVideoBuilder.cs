@@ -29,8 +29,8 @@ public static class GenericVideoBuilder
             // Side-by-side installation preserves the deployed APK and its settings.
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, "com.xrobotoolkit.client.genericvideo");
             PlayerSettings.productName = "XRoboToolkit Video";
-            PlayerSettings.bundleVersion = "1.3.1-multicamera";
-            PlayerSettings.Android.bundleVersionCode = 4;
+            PlayerSettings.bundleVersion = "1.4.0-dynamic";
+            PlayerSettings.Android.bundleVersionCode = 6;
             PlayerSettings.Android.useCustomKeystore = false;
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.targetSdkVersion = (AndroidSdkVersions)31;

@@ -39,16 +39,16 @@ public final class GenericVideoReceiver {
     private volatile long decodedReceivedNs;
     private volatile long droppedFrames;
     private boolean surfaceFramePending;
-    private String cameraId = "head_rgb";
+    private String cameraId;
     private int requestedFps = 30;
 
     public void start(String host, int port) {
-        startCamera(host, port, "head_rgb", 30);
+        startCamera(host, port, "", 30);
     }
 
     public void startCamera(String host, int port, String selectedCamera, int fps) {
         if (!stopped) throw new IllegalStateException("previous video receiver is still stopping");
-        if (!(selectedCamera.equals("head_rgb") || selectedCamera.equals("left_wrist_rgb") || selectedCamera.equals("right_wrist_rgb")) || fps < 1 || fps > 60)
+        if (selectedCamera == null || !selectedCamera.matches("[A-Za-z0-9_.-]*") || fps < 1 || fps > 60)
             throw new IllegalArgumentException("invalid camera or frame rate");
         cameraId = selectedCamera;
         requestedFps = fps;
@@ -144,10 +144,11 @@ public final class GenericVideoReceiver {
     private void stream(Socket connection) throws Exception {
         DataInputStream input = new DataInputStream(connection.getInputStream());
         DataOutputStream output = new DataOutputStream(connection.getOutputStream());
-        sendStatus(output, new JSONObject().put("protocol", 2).put("codec", "jpeg")
-            .put("camera_id", cameraId).put("fps", requestedFps));
+        JSONObject request = new JSONObject().put("protocol", 2).put("codec", "jpeg").put("fps", requestedFps);
+        if (!cameraId.isEmpty()) request.put("camera_id", cameraId);
+        sendStatus(output, request);
         JSONObject config = new JSONObject(new String(readPacket(input, 1), "UTF-8"));
-        if (!config.optString("camera_id", "head_rgb").equals(cameraId))
+        if (!cameraId.isEmpty() && !config.optString("camera_id", "").equals(cameraId))
             throw new IOException("Sender does not support requested camera " + cameraId);
         String layout = config.getString("layout"), view = config.optString("view", "full");
         if (config.getInt("protocol") != 2 || !config.getString("codec").equals("jpeg") ||
@@ -260,9 +261,39 @@ public final class GenericVideoReceiver {
         }
     }
 
+    /** A separate short-lived socket. Never blocks Unity or starts a decoder. */
+    public static final class Discovery {
+        private final Socket connection = new Socket();
+        private volatile String result;
+
+        public Discovery(String host, int port) {
+            new Thread(() -> {
+                try (Socket socket = connection) {
+                    socket.connect(new InetSocketAddress(host, port), 1500);
+                    socket.setSoTimeout(6000);
+                    // Older v2 servers ignore list_cameras and send a normal default CONFIG.
+                    byte[] query = "{\"protocol\":2,\"codec\":\"jpeg\",\"list_cameras\":true}".getBytes("UTF-8");
+                    DataOutputStream output = new DataOutputStream(socket.getOutputStream());
+                    output.writeByte(3);
+                    output.writeInt(query.length);
+                    output.write(query);
+                    output.flush();
+                    result = new String(readPacket(new DataInputStream(socket.getInputStream()), 1), "UTF-8");
+                } catch (IOException | RuntimeException error) {
+                    result = "";
+                }
+            }, "video-catalog").start();
+        }
+
+        public String poll() { return result; }
+        public void cancel() {
+            try { connection.close(); } catch (IOException ignored) {}
+        }
+    }
+
     private static byte[] readPacket(DataInputStream input, int expected) throws IOException {
         int type = input.readUnsignedByte(), length = input.readInt();
-        if (type != expected || length <= 0 || length > MAX_PACKET || (type != 2 && length > 16384))
+        if (type != expected || length <= 0 || length > MAX_PACKET || (type != 2 && length > 1024 * 1024))
             throw new IOException("Invalid video packet");
         byte[] payload = new byte[length];
         input.readFully(payload);

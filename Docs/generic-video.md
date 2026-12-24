@@ -5,15 +5,15 @@
 Connect PC Service, then select **GENERIC** and click **打开视频** (Open video).
 Playback connects immediately to the active XR host on TCP port 13579; there is
 no separate video IP selection. The window shows the connected IP and port.
-The default view is the head camera. The floating toolbar has two modes:
-**三路同看** (all three) and **仅头部** (head only).
-All mode places the head window above the two wrist windows. Single mode enlarges
-the selected window. Clicking a window's **×** stops only that camera;
-**关闭视频** stops all video connections.
+The viewer requests the channel catalog and opens the server's default channel.
+The toolbar shows four IDs per page. Select any combination across pages. Select an
+active ID again or press **×** to close it. The toolbar stays available when the
+last window closes. **刷新** refreshes the catalog. A background refresh runs every
+15 seconds and preserves open windows for retained IDs. **关闭视频** ends playback.
 Tracking and ROS camera publication remain independent. Run only one tracking
 client at a time. The window follows the head; drag its title bar to move it and
 its lower-right corner to resize. Position and size are saved separately for
-each camera and for all/single layouts.
+each camera, grid size and slot.
 
 ## Data path
 
@@ -22,13 +22,9 @@ Camera-native MJPEG → existing ROS CompressedImage topic → unchanged JPEG by
   → TCP → PICO background BitmapFactory decode → cropped Surface → Unity texture
 ```
 
-Each camera has an independent connection on the same TCP port. G1 subscribes to
-`/camera/{head,left_wrist,right_wrist}_rgb/image_raw/compressed` only while that
-camera is requested. Head preview is capped at 30 FPS and wrist preview at 15 FPS;
-these limits do not change camera publication or recording rates. Closing or hiding
-a window stops its receiver, decoder and demand for ROS video forwarding.
-G1 forwards the original JPEG without image decoding, cropping,
-resizing or encoding. Full side-by-side images cross the network; PICO selects
+Each camera has its own connection. The server selects the ROS compressed JPEG
+topic, frame rate and optional resizing per ID. Closing a window stops its decoder
+and releases demand for that stream. Full side-by-side images cross the network; PICO selects
 the left or right half when drawing to its Surface. Mono/full-frame also works.
 This replaces the GENERIC mode's H.264 v1 path; older H.264 senders are incompatible.
 Other original XRoboToolkit camera modes are independent of GENERIC.
@@ -45,13 +41,15 @@ camera exposure, and is not an end-to-end latency measurement.
 ## Protocol v2
 
 Default sender TCP port: **13579**. Every packet is `type:u8 | length:u32 big-endian |
-payload`; CONFIG=1, VIDEO=2, STATUS=3. Control JSON is at most 16 KiB and a VIDEO
+payload`; CONFIG=1, VIDEO=2, STATUS=3. STATUS is limited to 16 KiB, CONFIG to 1 MiB and a VIDEO
 packet at most 16 MiB. The connection is for trusted LAN/USB use.
 
-1. PICO sends STATUS `{"protocol":2,"codec":"jpeg","camera_id":"head_rgb","fps":30}`.
-   Valid IDs are `head_rgb`, `left_wrist_rgb`, and `right_wrist_rgb`. Legacy clients
-   omitting `camera_id` default to the head. Unknown IDs are rejected; requested
-   FPS is limited to the camera's configured cap.
+1. A short-lived STATUS request `{"protocol":2,"codec":"jpeg","list_cameras":true}`
+   returns a CONFIG with `available_cameras` and `default_camera`. This requires no
+   active publishers. Older v2 senders may send a normal CONFIG on this connection.
+   For each selected ID the client opens a new connection and sends
+   `{"protocol":2,"codec":"jpeg","camera_id":"front","fps":60}`. The server caps FPS.
+   The returned ID must match. Switching the upstream topic reconnects only that ID.
 2. Sender sends CONFIG, for example:
 
 ```json
@@ -84,14 +82,19 @@ adb install -r Builds/XRoboToolkit-GenericVideo.apk
 
 `XRBT_VIDEO_APK` overrides the output path. Builds use ARM64/IL2CPP, target API 31
 and the local debug keystore. Package: `com.xrobotoolkit.client.genericvideo`,
-label: **XRoboToolkit Video**, version: **1.3.1-multicamera**, versionCode: **4**.
+label: **XRoboToolkit Video**, version: **1.4.0-dynamic**, versionCode: **6**.
 It is installed alongside the original `com.xrobotoolkit.client` with independent settings.
 
-For Java-only receiver changes, `scripts/pico/build_jpeg_android.sh` can rebuild
-an existing Unity Android export. It reuses previously built Unity assets/native
-libraries; it does **not** compile C# or scenes. A fresh clone or C#/scene changes
-require the Unity build above. The Java-only script preserves the exported APK
-version and cannot add a new C# multi-camera UI to an older export.
+For the archived 1.3.1 player export only, run `python3 scripts/pico/build_dynamic_export.py`.
+It recompiles C#, IL2CPP, ARM64 native code and Java in a temporary directory, reuses
+the exported scenes and dependencies, and verifies signing and alignment.
+The output is `Builds/Dynamic-1.4.0-6/Sim2Real-PICO-1.4.0-6.apk`. Use Unity for
+fresh checkouts or asset, scene, dependency and plugin changes. The Java-only
+script does not update C# code.
+
+`Tools/jpeg_receiver/run_discovery_probe.sh HOST 13579` uses a desktop JVM to run
+the actual discovery client and check three JPEG packets per channel. Run it
+when all configured sources are available. Test headset rendering separately.
 
 ## XR host
 

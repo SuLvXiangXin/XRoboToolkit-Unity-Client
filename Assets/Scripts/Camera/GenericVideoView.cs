@@ -33,7 +33,7 @@ public sealed class GenericVideoView : MonoBehaviour
     private Coroutine transition;
     private Settings requested;
     private bool paused;
-    private string cameraId = "head_rgb", cameraLabel = "头部", layoutProfile = "single";
+    private string cameraId, cameraLabel, layoutProfile;
     private int requestedFps = 30;
     private string PreferencePrefix => "GenericVideo." + cameraId + "." + layoutProfile + ".";
     public bool Requested => requested != null && requested.enabled;
@@ -58,7 +58,7 @@ public sealed class GenericVideoView : MonoBehaviour
 
     public void SetWindowLayout(Vector2 offset, float scale)
     {
-        windowScale = Mathf.Clamp(scale, .35f, 2f);
+        windowScale = Mathf.Clamp(scale, .12f, 2f);
         // Bound movement so the controls remain within a comfortable field of view.
         windowOffset = new Vector2(Mathf.Clamp(offset.x, -.8f, .8f), Mathf.Clamp(offset.y, -.65f, .5f));
         if (panel != null) panel.transform.localScale = Vector3.one * (.001f * windowScale);
@@ -110,6 +110,13 @@ public sealed class GenericVideoView : MonoBehaviour
         requested = new Settings { enabled = true, host = host.Trim(), port = port };
         RequestedChanged?.Invoke(true);
         BeginTransition();
+    }
+
+    public IEnumerator Retire()
+    {
+        StopVideo();
+        while (transition != null) yield return null;
+        Destroy(gameObject);
     }
 
     public void StopVideo()
@@ -246,6 +253,9 @@ public sealed class GenericVideoView : MonoBehaviour
         label.transform.SetParent(handle.transform, false);
         var text = label.GetComponent<Text>();
         text.text = caption;
+        text.resizeTextForBestFit = true;
+        text.resizeTextMinSize = 12;
+        text.resizeTextMaxSize = 24;
         text.font = status.font;
         text.fontSize = 24;
         text.color = new Color(.90f, .94f, .98f, 1);
@@ -329,6 +339,7 @@ public sealed class GenericVideoView : MonoBehaviour
 
     private void Update()
     {
+        if (!Requested) return;
         float now = Time.realtimeSinceStartup;
         updates++;
         maxFrameMs = Math.Max(maxFrameMs, Time.unscaledDeltaTime * 1000.0);
