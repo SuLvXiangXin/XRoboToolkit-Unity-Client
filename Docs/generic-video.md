@@ -2,18 +2,19 @@
 
 [中文](generic-video_zh.md)
 
-Connect PC Service, then select **GENERIC** and click **打开视频** (Open video).
-Playback connects immediately to the active XR host on TCP port 13579; there is
-no separate video IP selection. The window shows the connected IP and port.
-The viewer requests the channel catalog and opens the server's default channel.
-The toolbar shows four IDs per page. Select any combination across pages. Select an
-active ID again or press **×** to close it. The toolbar stays available when the
-last window closes. **刷新** refreshes the catalog. A background refresh runs every
-15 seconds and preserves open windows for retained IDs. **关闭视频** ends playback.
-Tracking and ROS camera publication remain independent. Run only one tracking
-client at a time. The window follows the head; drag its title bar to move it and
-its lower-right corner to resize. Position and size are saved separately for
-each camera, grid size and slot.
+In **XRoboToolkit Video**, connect PC Service and wait for WORKING. Select
+**GENERIC → Preview** (Camera Preview). Video uses TCP port 13579 on the current XR host.
+The first session shows the default camera. The six layout icons, from left to right,
+show single view, picture-in-picture, double picture-in-picture, side-by-side,
+one large view with two smaller views, and a 2×2 grid. Click the
+topic above any window to open its paged selector. Use **Set Main** to swap with the main
+window or **Clear** to clear one window. **X** stops all streams. Reopening restores
+the layout and selections for the same host and port.
+
+Drag the upper-left title to move the panel, drag the bottom-right corner to resize,
+or click **Reset** to reset its position and size. Hold the trigger to keep dragging outside the panel. Release it to finish. The catalog refreshes when opening a
+selector, every ten seconds, or manually via **Refresh**. Missing selections stay assigned
+until the source returns. Run only one tracking client at a time.
 
 ## Data path
 
@@ -22,9 +23,9 @@ Camera-native MJPEG → existing ROS CompressedImage topic → unchanged JPEG by
   → TCP → PICO background BitmapFactory decode → cropped Surface → Unity texture
 ```
 
-Each camera has its own connection. The server selects the ROS compressed JPEG
-topic, frame rate and optional resizing per ID. Closing a window stops its decoder
-and releases demand for that stream. Full side-by-side images cross the network; PICO selects
+Windows showing the same ID share a connection and texture. Hiding or clearing the
+last window for an ID stops that stream. Configured cameras retain their frame rate
+and cropping settings. Discovered topics must carry complete JPEG images. Full side-by-side images cross the network; PICO selects
 the left or right half when drawing to its Surface. Mono/full-frame also works.
 This replaces the GENERIC mode's H.264 v1 path; older H.264 senders are incompatible.
 Other original XRoboToolkit camera modes are independent of GENERIC.
@@ -44,9 +45,9 @@ Default sender TCP port: **13579**. Every packet is `type:u8 | length:u32 big-en
 payload`; CONFIG=1, VIDEO=2, STATUS=3. STATUS is limited to 16 KiB, CONFIG to 1 MiB and a VIDEO
 packet at most 16 MiB. The connection is for trusted LAN/USB use.
 
-1. A short-lived STATUS request `{"protocol":2,"codec":"jpeg","list_cameras":true}`
-   returns a CONFIG with `available_cameras` and `default_camera`. This requires no
-   active publishers. Older v2 senders may send a normal CONFIG on this connection.
+1. A short-lived STATUS request `{"protocol":2,"codec":"jpeg","list_cameras":true,"include_topics":true}`
+   returns a CONFIG with `available_cameras`, corresponding `topics` and `default_camera`.
+   If topic names are absent, the picker shows IDs. Older v2 senders may send a normal CONFIG on this connection.
    For each selected ID the client opens a new connection and sends
    `{"protocol":2,"codec":"jpeg","camera_id":"front","fps":60}`. The server caps FPS.
    The returned ID must match. Switching the upstream topic reconnects only that ID.
@@ -82,13 +83,13 @@ adb install -r Builds/XRoboToolkit-GenericVideo.apk
 
 `XRBT_VIDEO_APK` overrides the output path. Builds use ARM64/IL2CPP, target API 31
 and the local debug keystore. Package: `com.xrobotoolkit.client.genericvideo`,
-label: **XRoboToolkit Video**, version: **1.4.0-dynamic**, versionCode: **6**.
+label: **XRoboToolkit Video**, version: **1.5.2-preview**, versionCode: **9**.
 It is installed alongside the original `com.xrobotoolkit.client` with independent settings.
 
 For the archived 1.3.1 player export only, run `python3 scripts/pico/build_dynamic_export.py`.
 It recompiles C#, IL2CPP, ARM64 native code and Java in a temporary directory, reuses
 the exported scenes and dependencies, and verifies signing and alignment.
-The output is `Builds/Dynamic-1.4.0-6/Sim2Real-PICO-1.4.0-6.apk`. Use Unity for
+The output is `Builds/Dynamic-1.5.2-9/Sim2Real-PICO-1.5.2-9.apk`. Use Unity for
 fresh checkouts or asset, scene, dependency and plugin changes. The Java-only
 script does not update C# code.
 
@@ -120,8 +121,9 @@ Android receiver/texture bridge; the Unity UI must also be checked in the app.
 
 `Tools/jpeg_receiver/run_multicamera_probe.sh SERIAL HOST 13579` checks concurrent
 independent textures, all → head → left → right → all/reconnect, and frame freshness
-against the real sender. Add `fixture` only with the LogosCpp isolated RGB fixture
-(`src/video_sender/test/multicamera_fixture.py`) and a matching sender using that
-ROS domain, alternate ports, and `--layout mono --view full`. It then also asserts
+against the real sender. For color checks, add `fixture` when using the Sim2Real test source
+(`src/hardware/pico/video_sender/test/multicamera_fixture.py`). Run the sender in the
+same isolated ROS domain with separate ports and set `layout: mono` and `view: full`
+for all three streams in the sender YAML file. It then also asserts
 red/green/blue pixels per camera to detect texture cross-talk. This probe does not
 send pose or motor commands and does not validate Unity's UI ray interaction.

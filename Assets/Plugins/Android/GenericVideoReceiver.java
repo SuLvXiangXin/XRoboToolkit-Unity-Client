@@ -272,7 +272,7 @@ public final class GenericVideoReceiver {
                     socket.connect(new InetSocketAddress(host, port), 1500);
                     socket.setSoTimeout(6000);
                     // Older v2 servers ignore list_cameras and send a normal default CONFIG.
-                    byte[] query = "{\"protocol\":2,\"codec\":\"jpeg\",\"list_cameras\":true}".getBytes("UTF-8");
+                    byte[] query = "{\"protocol\":2,\"codec\":\"jpeg\",\"list_cameras\":true,\"include_topics\":true}".getBytes("UTF-8");
                     DataOutputStream output = new DataOutputStream(socket.getOutputStream());
                     output.writeByte(3);
                     output.writeInt(query.length);

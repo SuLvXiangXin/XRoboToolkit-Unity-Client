@@ -2,12 +2,14 @@
 
 [English](generic-video.md)
 
-先连接 PC Service，再选择 **GENERIC**、点击 **打开视频**。视频会直接连接当前 XR
-主机的 TCP 13579 端口，不再弹出视频 IP 输入框。窗口会显示实际连接的 IP 和端口。
-首次打开时显示发送端指定的默认画面。工具栏每页显示四个通道，点选任意组合即可创建窗口。
-再次点选或点击窗口的 **×** 关闭单路。关闭最后一路后仍可继续选窗，点击 **关闭视频** 退出。
-工具栏支持手动刷新，每 15 秒自动查询一次。刷新保留已有选择，移除失效通道。
-窗口跟随头部，拖动标题栏移动、拖动右下角缩放。按通道和网格位置保存布局。
+在 **XRoboToolkit Video** 中连接 PC Service，确认状态为 WORKING，然后选择
+**GENERIC → Preview**。视频使用当前 XR 主机的 TCP 13579，面板底部显示实际地址。
+首次打开显示默认相机。顶部通过图标从左到右可选单画面、画中画、双画中画、双画面、一主两副和四宫格。
+点击窗口上方的 Topic 打开分页选择菜单。副窗点「Set Main」可与主画面互换。
+「Clear」只清除所选窗口。「X」停止所有预览流并保留布局与选择，下次连接同一主机和端口时恢复。
+
+按住扳机拖动左上角移动面板，拖动右下角缩放。射线移出窗口后仍可继续拖动，松开扳机结束。「Reset」恢复尺寸和位置。打开选择菜单时刷新列表，
+也可点「Refresh」。后台每 10 秒查询一次。已选话题失联时保留选择并等待恢复。
 同一时间只运行一个姿态客户端。
 
 ## 数据链路
@@ -17,8 +19,8 @@
   → TCP → PICO 后台 BitmapFactory 解码 → 裁剪后的 Surface → Unity 纹理
 ```
 
-每个窗口在同一端口建立独立连接。发送端按通道配置 ROS 话题、帧率和预览尺寸。
-关闭窗口会停止对应解码和接收，姿态与相机采集保持独立。
+同一通道在多个窗口共用连接和纹理。最后一个使用它的窗口隐藏或清空后停止接收和解码。
+发送端保留已配置通道的帧率和裁剪参数，自动发现的图像话题需发布完整 JPEG。
 GENERIC 使用 JPEG 路径，旧 H.264 发送端不兼容；原有其他 XRoboToolkit 相机模式与 GENERIC 独立。
 
 PICO 网络接收和 JPEG 解码使用独立后台线程，只保留最新的待解码 JPEG。复用 Bitmap
@@ -33,8 +35,8 @@ OpenGLES3、单图形线程配置。断网自动重连，接收端超过 500 ms 
 CONFIG=1、VIDEO=2、STATUS=3。STATUS 最大 16 KiB，CONFIG 最大 1 MiB，VIDEO 最大 16 MiB。
 仅用于可信局域网或 USB。
 
-1. PICO 用独立连接发送 `{"protocol":2,"codec":"jpeg","list_cameras":true}`。
-   CONFIG 包含 `available_cameras` 和 `default_camera`，无需等待第一帧。
+1. PICO 用独立连接发送 `{"protocol":2,"codec":"jpeg","list_cameras":true,"include_topics":true}`。
+   CONFIG 中的 `available_cameras` 和 `topics` 按位置对应，`default_camera` 指定默认通道。旧版发送端省略话题时按 ID 选源。
    用户选中某一路后建立新连接，发送 `{"protocol":2,"codec":"jpeg","camera_id":"front","fps":60}`。
    发送端按通道限帧，切换上游话题只触发该路重新握手。
 2. 发送端返回 CONFIG，例如：
@@ -67,14 +69,14 @@ adb install -r Builds/XRoboToolkit-GenericVideo.apk
 
 `XRBT_VIDEO_APK` 可覆盖输出路径。构建采用 ARM64/IL2CPP、target API 31 和本地 debug
 签名。包名 `com.xrobotoolkit.client.genericvideo`，名称 **XRoboToolkit Video**，
-版本 **1.4.0-dynamic**，versionCode **6**。与原来的 `com.xrobotoolkit.client` 并存，设置独立。
+版本 **1.5.2-preview**，versionCode **9**。与原来的 `com.xrobotoolkit.client` 并存，设置独立。
 
 仅修改 Java 接收器时，可用 `scripts/pico/build_jpeg_android.sh` 从已有 Unity Android
 导出工程重建。它复用已经编译的 Unity 资源与原生库，**不会编译 C# 或场景**。
 全新克隆或修改了资源、场景、依赖、插件时使用 Unity 构建。
 保留原 1.3.1 Android 导出工程的构建机可执行 `python3 scripts/pico/build_dynamic_export.py`。
 脚本在临时目录重编 C#、IL2CPP、ARM64 原生库和 Java，复用导出资源，检查签名与对齐，
-生成 `Builds/Dynamic-1.4.0-6/Sim2Real-PICO-1.4.0-6.apk`。
+生成 `Builds/Dynamic-1.5.2-9/Sim2Real-PICO-1.5.2-9.apk`。
 
 所有视频源可用时，运行 `Tools/jpeg_receiver/run_discovery_probe.sh HOST 13579`，
 使用桌面 JVM 执行客户端通道发现，逐路核对握手和三帧 JPEG。头显渲染需单独验证。
@@ -100,7 +102,8 @@ Logcat 的 `GENERIC_VIDEO` 行报告状态、显示帧数和 Unity 帧间隔。�
 
 `Tools/jpeg_receiver/run_multicamera_probe.sh SERIAL HOST 13579` 对真实发送端验证三路
 独立纹理、三路→头部→左腕→右腕→三路重连，以及帧新鲜度。
-仅对 LogosCpp 的独立 ROS 域 RGB 测试源（`src/video_sender/test/multicamera_fixture.py`）
-添加 `fixture` 参数；测试发送端需同域、使用独立端口，并设 `--layout mono --view full`。
+使用 Sim2Real 的 RGB 测试源（`src/hardware/pico/video_sender/test/multicamera_fixture.py`）时可添加
+`fixture` 参数。测试发送端需在同一独立 ROS 域内使用独立端口，并在 YAML 中将三路通道均设为
+`layout: mono` 和 `view: full`。
 这时额外断言三路红绿蓝像素以排除纹理串路。探针不发送姿态或电机命令，
 不能代替 Unity 界面的射线交互验收。

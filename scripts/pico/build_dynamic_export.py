@@ -12,6 +12,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import uuid
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -103,13 +104,17 @@ def package(work, android):
     text = launcher.read_text()
     if "versionCode 4" not in text or "versionName '1.3.1-multicamera'" not in text:
         raise RuntimeError("expected the archived 1.3.1 export")
-    launcher.write_text(text.replace("versionCode 4", "versionCode 6")
-                       .replace("versionName '1.3.1-multicamera'", "versionName '1.4.0-dynamic'"))
+    launcher.write_text(text.replace("versionCode 4", "versionCode 9")
+                       .replace("versionName '1.3.1-multicamera'", "versionName '1.5.2-preview'"))
     main = project / "unityLibrary/src/main"
+    # Unity compares this asset with files/il2cpp/unity.ver on Android.
+    # Reusing the export GUID keeps the previous player's metadata after adb install -r.
+    guid = str(uuid.uuid4())
+    (main / "assets/bin/Data/unity_app_guid").write_text(guid)
     lib = "lib/arm64-v8a/libil2cpp.so"
     shutil.copy2(work / "libil2cpp.so", main / "jniLibs/arm64-v8a/libil2cpp.so")
     shutil.copytree(work / "il2cppOutput/data", main / "assets/bin/Data/Managed", dirs_exist_ok=True)
-    apk = work / "Sim2Real-PICO-1.4.0-6.apk"
+    apk = work / "Sim2Real-PICO-1.5.2-9.apk"
     env = dict(os.environ, UNITY_ANDROID_EXPORT=str(project), XRBT_VIDEO_APK=str(apk),
                JAVA_HOME=str(android / "OpenJDK"))
     subprocess.run(["bash", "scripts/pico/build_jpeg_android.sh"], env=env, check=True)
@@ -118,11 +123,12 @@ def package(work, android):
     subprocess.run([tools / "zipalign", "-c", "-p", "4", apk], check=True)
     with ZipFile(apk) as archive:
         meta = archive.read("assets/bin/Data/Managed/Metadata/global-metadata.dat")
-        if (archive.testzip() or archive.read(lib) != (work / "libil2cpp.so").read_bytes() or
+        if (archive.read("assets/bin/Data/unity_app_guid") != guid.encode() or
+                archive.testzip() or archive.read(lib) != (work / "libil2cpp.so").read_bytes() or
                 meta != (work / "il2cppOutput/data/Metadata/global-metadata.dat").read_bytes() or
                 b"available_cameras" not in meta or b"GenericVideoReceiver$Discovery" not in meta):
             raise RuntimeError("APK does not contain the requested player")
-    target = ROOT / "Builds/Dynamic-1.4.0-6" / apk.name
+    target = ROOT / "Builds/Dynamic-1.5.2-9" / apk.name
     target.parent.mkdir(exist_ok=True, parents=True)
     shutil.copy2(apk, target)
     print(hashlib.sha256(target.read_bytes()).hexdigest(), target)
