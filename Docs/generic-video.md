@@ -4,10 +4,14 @@
 
 In **XRoboToolkit Video**, connect PC Service and wait for WORKING. Select
 **GENERIC → Preview** (Camera Preview). Video uses TCP port 13579 on the current XR host.
-The first session shows the default camera. The six layout icons, from left to right,
-show single view, picture-in-picture, double picture-in-picture, side-by-side,
-one large view with two smaller views, and a 2×2 grid. Click the
-topic above any window to open its paged selector. Use **Set Main** to swap with the main
+The first session shows the default camera.
+
+![Layout toolbar with single view selected](pico-layouts.png)
+
+From left to right, the icons select single view, picture-in-picture, double picture-in-picture,
+side-by-side, one large view with two smaller views, and a 2×2 grid. Green marks the current layout.
+
+Click the topic above any window to open its paged selector. Use **Set Main** to swap with the main
 window or **Clear** to clear one window. **X** stops all streams. Reopening restores
 the layout and selections for the same host and port.
 

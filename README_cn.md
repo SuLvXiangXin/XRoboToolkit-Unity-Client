@@ -1,7 +1,14 @@
-# XRoboToolkit-Unity-Client 项目说明
+# XRoboToolkit Video 头显客户端
 
-[独立 JPEG 相机预览](Docs/generic-video_zh.md)：原样接收相机 JPEG 帧，PICO 端裁剪，
-独立视频连接，以及构建安装说明。
+[English](README.md) · [构建与安装](Docs/generic-video_zh.md#构建与安装) · [视频协议](Docs/generic-video_zh.md#v2-协议)
+
+本项目基于 [XRoboToolkit Unity Client](https://github.com/XR-Robotics/XRoboToolkit-Unity-Client)，为 PICO 遥操作增加了 ROS 2 多相机预览。连接 **PC Service**，等状态变为 **WORKING**，在 **Remote Vision** 中选择 **GENERIC → Preview**。XR 主机还需在 TCP 13579 端口运行兼容的 JPEG 视频发送服务。
+
+- 六种布局最多同时显示四个窗口。每窗独立选择相机话题，点击 **Set Main** 可交换主副画面。
+- 拖动标题移动面板，拖动右下角缩放。头显会记住布局和相机选择。
+- 多个窗口显示同一路相机时共用视频流。关闭预览后停止传输视频，姿态跟踪继续运行。
+
+![PICO 相机预览中的头部相机实时画面和 ROS 2 话题](Docs/pico-camera-preview.jpg)
 
 ## 项目概述
 `XRoboToolkit-Unity-Client` 是一个基于PICO设备用Unity引擎开发的服务于机器人训练与遥控的软件。本软件与PC端软件协助完成机器人的训练与遥控。

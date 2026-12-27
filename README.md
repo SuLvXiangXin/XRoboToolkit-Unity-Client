@@ -1,7 +1,14 @@
-# XRoboToolkit-Unity-Client Project Documentation
+# XRoboToolkit Video for PICO
 
-[Generic JPEG camera preview](Docs/generic-video.md): original camera JPEG frames,
-PICO-side crop, independent connection, and build/install instructions.
+[中文](README_cn.md) · [Build and install](Docs/generic-video.md#build-and-install) · [Video protocol](Docs/generic-video.md#protocol-v2)
+
+This fork of [XRoboToolkit Unity Client](https://github.com/XR-Robotics/XRoboToolkit-Unity-Client) adds a multi-camera preview for ROS 2 teleoperation. Connect **PC Service**, wait for **WORKING**, then select **GENERIC → Preview** under **Remote Vision**. The XR host must also run a compatible JPEG video sender on TCP port 13579.
+
+- Choose one of six layouts for up to four views. Pick a camera topic in each window and use **Set Main** to swap views.
+- Drag the title to move the panel or the lower-right corner to resize it. The headset remembers your layout and camera choices.
+- Windows showing the same camera share a stream. Closing the preview stops video while tracking continues.
+
+![PICO Camera Preview showing a live head camera and its ROS 2 topic](Docs/pico-camera-preview.jpg)
 
 ## Project Overview
 `XRoboToolkit-Unity-Client` is a Unity-based software developed for PICO devices to facilitate robot training and remote teleoperation. It works in conjunction with PC-side software to achieve robot training and teleoperation functionalities.
@@ -28,6 +35,7 @@ PICO-side crop, independent connection, and build/install instructions.
 | Tracking - Status                              | Panel to show tracking related information                                                      |
 | Remote Vision - State                          | Show the state of camera                                                                        |
 | Remote Vision - Dropdown (Video Source)        | Select a supported video source                                                                 |
+| Remote Vision - Preview | Open the camera panel when GENERIC is selected. Close stops the preview. |
 | Remote Vision - Listen                         | Open video plus full-duplex raw PCM audio when the PC/operator bridge exposes it          |
 | Data Collection - Tracking                     | Whether to record pose tracking data                                                            |
 | Data Collection - Vision                       | Whether to record vision data                                                                   |
