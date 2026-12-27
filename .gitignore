@@ -80,3 +80,6 @@ crashlytics-build.properties
 
 # Local build logs and headset validation captures
 /out/
+
+# Python bytecode from build and verification scripts
+__pycache__/
